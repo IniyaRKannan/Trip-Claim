@@ -1,8 +1,5 @@
 # Trip-Claim
 I built a web app to simplify business trip expense claims. Users can upload up to 10 receipt photos, which are automatically cropped in the browser, analyzed with the Gemini API to extract the date, amount, and category, organized into separate categorized PDFs along with a summary sheet, and emailed in one step.
-# TripClaim
-
-A lightweight web app to simplify business trip expense claims. Users can upload up to 10 receipt photos, which are automatically cropped in the browser, analyzed with the Gemini API to extract the date, vendor, amount, and category, organized into separate categorized PDFs along with a summary sheet, and emailed in one step.
 
 ## How It Works
 1. **Frontend (`index.html`, `style.css`):** Handles image uploads (up to 10 receipts), auto-cropping and compression in the browser using OpenCV.js and jscanify, and sends the images to the backend.
