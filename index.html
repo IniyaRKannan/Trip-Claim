@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TripClaim</title>
+  <link rel="stylesheet" href="style.css">
+  <script async src="https://docs.opencv.org/4.10.0/opencv.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jscanify/1.4.3/jscanify.min.js"></script>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <h1>TripClaim</h1>
+      <p>Upload up to 10 receipt photos. They'll be cropped, sorted by date &amp; category, merged, and emailed as a PDF.</p>
+    </header>
+
+    <form id="claimForm">
+      <div class="field">
+        <label for="tripName">Trip Name</label>
+        <input type="text" id="tripName" placeholder="e.g., Chennai Client Visit" required>
+      </div>
+
+      <div class="field">
+        <label for="email">Send Claim PDF To</label>
+        <input type="email" id="email" placeholder="dad@example.com" required>
+      </div>
+
+      <div class="field">
+        <label>Receipt Photos (<span id="fileCount">0</span>/10)</label>
+        <label for="receiptInput" class="upload-box">
+          <span>Click to choose receipt photos</span>
+          <small>JPG or PNG · Max 10 files</small>
+          <input type="file" id="receiptInput" accept="image/*" multiple hidden>
+        </label>
+      </div>
+
+      <div id="previewGrid" class="preview-grid"></div>
+
+      <button type="submit" id="submitBtn" disabled>Send Trip Claim</button>
+      <p id="statusMsg" class="status-msg"></p>
+    </form>
+  </main>
+
+  <script>
+    const SCRIPT_URL = "url";
+    const MAX_FILES = 10;
+
+    let selectedFiles = [];
+
+    const claimForm = document.getElementById("claimForm");
+    const receiptInput = document.getElementById("receiptInput");
+    const previewGrid = document.getElementById("previewGrid");
+    const fileCount = document.getElementById("fileCount");
+    const submitBtn = document.getElementById("submitBtn");
+    const statusMsg = document.getElementById("statusMsg");
+
+    receiptInput.addEventListener("change", (event) => {
+      const incoming = Array.from(event.target.files);
+      const remainingSlots = MAX_FILES - selectedFiles.length;
+
+      if (incoming.length > remainingSlots) {
+        showStatus(`You can only upload up to ${MAX_FILES} photos per trip.`, "error");
+      } else {
+        showStatus("", "");
+      }
+
+      const filesToAdd = incoming.slice(0, remainingSlots);
+      selectedFiles.push(...filesToAdd);
+      receiptInput.value = "";
+      renderPreviews();
+    });
+
+    
+    function renderPreviews() {
+      previewGrid.innerHTML = "";
+      fileCount.textContent = selectedFiles.length;
+      submitBtn.disabled = selectedFiles.length === 0;
+
+      selectedFiles.forEach((file, index) => {
+        const card = document.createElement("div");
+        card.className = "preview-card";
+
+        const img = document.createElement("img");
+        img.src = URL.createObjectURL(file);
+        img.alt = file.name;
+        img.onload = () => URL.revokeObjectURL(img.src);
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "remove-btn";
+        removeBtn.textContent = "×";
+        removeBtn.title = "Remove photo";
+        removeBtn.addEventListener("click", () => {
+          selectedFiles.splice(index, 1);
+          renderPreviews();
+        });
+
+        card.appendChild(img);
+        card.appendChild(removeBtn);
+        previewGrid.appendChild(card);
+      });
+    }
+
+    function cropAndCompressToBase64(file, maxWidth = 1280, quality = 0.75) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = reject;
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onerror = reject;
+          img.onload = () => {
+            let outputCanvas = null;
+
+            
+            if (typeof cv !== "undefined" && typeof jscanify !== "undefined") {
+              try {
+                const scanner = new jscanify();
+                const ratio = img.height / img.width;
+                const targetW = Math.min(maxWidth, img.width);
+                const targetH = Math.round(targetW * ratio);
+                outputCanvas = scanner.extractPaper(img, targetW, targetH);
+              } catch (cropErr) {
+                
+                outputCanvas = null;
+              }
+            }
+
+            
+            if (!outputCanvas) {
+              const scale = Math.min(1, maxWidth / img.width);
+              outputCanvas = document.createElement("canvas");
+              outputCanvas.width = Math.round(img.width * scale);
+              outputCanvas.height = Math.round(img.height * scale);
+              const ctx = outputCanvas.getContext("2d");
+              ctx.drawImage(img, 0, 0, outputCanvas.width, outputCanvas.height);
+            }
+
+            const dataUrl = outputCanvas.toDataURL("image/jpeg", quality);
+            const base64Data = dataUrl.split(",")[1];
+
+            resolve({
+              name: file.name.replace(/\.[^/.]+$/, "") + ".jpg",
+              mimeType: "image/jpeg",
+              base64: base64Data
+            });
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    
+    claimForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (selectedFiles.length === 0) return;
+
+      const tripName = document.getElementById("tripName").value.trim();
+      const email = document.getElementById("email").value.trim();
+
+      submitBtn.disabled = true;
+      showStatus("Cropping and compressing receipts...", "");
+
+      try {
+        const processedFiles = await Promise.all(
+          selectedFiles.map((file) => cropAndCompressToBase64(file))
+        );
+
+        const payload = {
+          tripName,
+          email,
+          files: processedFiles
+        };
+
+        if (SCRIPT_URL === "PASTE_YOUR_WEB_APP_URL_HERE") {
+          showStatus(
+            `Cropped & compressed ${processedFiles.length} photo(s). Paste your Apps Script URL to send!`,
+            "success"
+          );
+          submitBtn.disabled = false;
+          return;
+        }
+
+        showStatus("Reading receipts, sorting by date & category, and emailing PDF...", "");
+
+        const response = await fetch(SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+
+        const result = await response.json();
+
+        if (result.status === "success") {
+          showStatus(
+            `Sent! ${result.receivedFiles} receipt(s) organized & emailed (Total: ${Number(result.grandTotal).toFixed(2)}).`,
+            "success"
+          );
+          selectedFiles = [];
+          claimForm.reset();
+          renderPreviews();
+        } else {
+          showStatus(result.message || "Something went wrong on the script side.", "error");
+        }
+      } catch (error) {
+        console.error(error);
+        showStatus("Failed to process or send receipts.", "error");
+      } finally {
+        submitBtn.disabled = selectedFiles.length === 0;
+      }
+    });
+
+    function showStatus(message, type) {
+      statusMsg.textContent = message;
+      statusMsg.className = "status-msg" + (type ? ` ${type}` : "");
+    }
+  </script>
+</body>
+</html>
